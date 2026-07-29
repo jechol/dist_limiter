@@ -5,7 +5,7 @@ defmodule DistLimiter.MixProject do
     [
       app: :dist_limiter,
       version: "0.1.1",
-      elixir: "~> 1.7",
+      elixir: "~> 1.11",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       deps: deps(),
@@ -27,7 +27,6 @@ defmodule DistLimiter.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:uni_pg, "~> 0.2.1"},
       {:gen_state_machine, "~> 3.0"},
       {:ex_doc, "~> 0.23.0", only: :dev, runtime: false}
       # {:dep_from_hexpm, "~> 0.3.0"},

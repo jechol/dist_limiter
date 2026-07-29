@@ -59,7 +59,7 @@ defmodule DistLimiter do
   end
 
   defp get_local_counter(resource, window, limit) do
-    case UniPg.get_local_members(@scope, resource) do
+    case :pg.get_local_members(@scope, resource) do
       [counter] ->
         counter
 
@@ -74,14 +74,14 @@ defmodule DistLimiter do
             }
           )
 
-        UniPg.join(@scope, resource, [counter])
+        :pg.join(@scope, resource, [counter])
         counter
     end
   end
 
   defp get_counters(resource) do
-    UniPg.get_members(@scope, resource)
-    # uniq() is required for bugs in :pg
+    :pg.get_members(@scope, resource)
+    # A process may appear more than once if it joined the group repeatedly.
     |> Enum.uniq()
   end
 end

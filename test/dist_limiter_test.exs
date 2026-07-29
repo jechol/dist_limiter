@@ -40,7 +40,7 @@ defmodule DistLimiterTest do
     assert 2 == DistLimiter.get_remaining(resource, max)
 
     Process.sleep(@gap * 2)
-    assert 0 == UniPg.get_members(DistLimiter, resource) |> Enum.count()
+    assert 0 == :pg.get_members(DistLimiter, resource) |> Enum.count()
 
     assert DynamicSupervisor.count_children(DistLimiter.DynamicSupervisor).workers ==
              before_children

@@ -5,8 +5,8 @@ defmodule DistLimiter.Application do
   def start(_type, _args) do
     children = [
       %{
-        id: UniPg,
-        start: {UniPg, :start_link, [DistLimiter]}
+        id: {:pg, DistLimiter},
+        start: {:pg, :start_link, [DistLimiter]}
       },
       {DynamicSupervisor, strategy: :one_for_one, name: DistLimiter.DynamicSupervisor}
     ]
