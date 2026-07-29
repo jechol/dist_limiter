@@ -12,90 +12,40 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  # Refactoring duplicated yaml is currently not possible
-  # because Github does not support anchor syntax (& and *) now.
-  elixir_1_11:
-    runs-on: ubuntu-latest
-    name: Test on Elixir ${{matrix.elixir}} / OTP ${{matrix.otp}}
+  test:
+    name: Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     strategy:
+      fail-fast: false
       matrix:
-        elixir: [1.11.0]
-        otp: [21.0, 22.0, 23.0]
+        include:
+          - elixir: "1.18.0"
+            otp: "25.0"
+          - elixir: "1.18.0"
+            otp: "27.0"
+          - elixir: "1.19.0"
+            otp: "28.0"
+          - elixir: "1.20.0"
+            otp: "29.0"
+    env:
+      MIX_ENV: test
     steps:
-      - uses: actions/checkout@v2
-      - uses: actions/setup-elixir@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
-          elixir-version: ${{matrix.elixir}}
-          otp-version: ${{matrix.otp}}
-      - run: epmd -daemon
-      - run: mix deps.get
-      - run: mix test
-
-  elixir_1_10:
-    runs-on: ubuntu-latest
-    name: Test on Elixir ${{matrix.elixir}} / OTP ${{matrix.otp}}
-    strategy:
-      matrix:
-        elixir: [1.10.0]
-        otp: [21.0, 22.0]
-    steps:
-      - uses: actions/checkout@v2
-      - uses: actions/setup-elixir@v1
-        with:
-          elixir-version: ${{matrix.elixir}}
-          otp-version: ${{matrix.otp}}
-      - run: epmd -daemon
-      - run: mix deps.get
-      - run: mix test
-
-  elixir_1_9:
-    runs-on: ubuntu-latest
-    name: Test on Elixir ${{matrix.elixir}} / OTP ${{matrix.otp}}
-    strategy:
-      matrix:
-        elixir: [1.9.0]
-        otp: [20.0, 21.0, 22.0]
-    steps:
-      - uses: actions/checkout@v2
-      - uses: actions/setup-elixir@v1
-        with:
-          elixir-version: ${{matrix.elixir}}
-          otp-version: ${{matrix.otp}}
-      - run: epmd -daemon
-      - run: mix deps.get
-      - run: mix test
-
-  elixir_1_8:
-    runs-on: ubuntu-latest
-    name: Test on Elixir ${{matrix.elixir}} / OTP ${{matrix.otp}}
-    strategy:
-      matrix:
-        elixir: [1.8.0]
-        otp: [20.0, 21.0, 22.0]
-    steps:
-      - uses: actions/checkout@v2
-      - uses: actions/setup-elixir@v1
-        with:
-          elixir-version: ${{matrix.elixir}}
-          otp-version: ${{matrix.otp}}
-      - run: epmd -daemon
-      - run: mix deps.get
-      - run: mix test
-
-  elixir_1_7:
-    runs-on: ubuntu-latest
-    name: Test on Elixir ${{matrix.elixir}} / OTP ${{matrix.otp}}
-    strategy:
-      matrix:
-        elixir: [1.7.0]
-        otp: [19.0, 20.0, 21.0, 22.0]
-    steps:
-      - uses: actions/checkout@v2
-      - uses: actions/setup-elixir@v1
-        with:
-          elixir-version: ${{matrix.elixir}}
-          otp-version: ${{matrix.otp}}
-      - run: epmd -daemon
-      - run: mix deps.get
+          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.otp }}
+          version-type: strict
+      - run: mix deps.get --check-locked
+      - run: mix format --check-formatted
+      - run: mix compile --warnings-as-errors
       - run: mix test
