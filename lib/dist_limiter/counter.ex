@@ -1,22 +1,24 @@
 defmodule DistLimiter.Counter do
   @moduledoc false
-  use GenStateMachine, callback_mode: [:state_functions, :state_enter]
+  @behaviour :gen_statem
 
   @buffer_length 99
 
   alias __MODULE__.Data
 
   def start_link({_resource, {_window, _limit}} = setup) do
-    GenStateMachine.start_link(__MODULE__, setup)
+    :gen_statem.start_link(__MODULE__, setup, [])
   end
 
   def init({resource, {window, limit}}) do
     {:ok, :counting, Data.new(resource, {window, limit}, @buffer_length)}
   end
 
+  def callback_mode, do: [:state_functions, :state_enter]
+
   def get_count(pid, resource, window) do
     try do
-      GenStateMachine.call(pid, {:get_count, resource, window})
+      :gen_statem.call(pid, {:get_count, resource, window}, :infinity)
     catch
       :exit, {:noproc, _} ->
         # time-of-check to time-of-use race condition happened.
@@ -25,7 +27,7 @@ defmodule DistLimiter.Counter do
   end
 
   def count_up(pid, resource, count) do
-    GenStateMachine.cast(pid, {:count_up, resource, count})
+    :gen_statem.cast(pid, {:count_up, resource, count})
   end
 
   # Callback

@@ -5,7 +5,7 @@
 
 Distributed rate limiter.
 
-Requires Erlang/OTP 23 or later.
+Requires Elixir 1.18 or later and Erlang/OTP 25 or later.
 
 ## Features
 
