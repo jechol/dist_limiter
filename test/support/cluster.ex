@@ -26,7 +26,7 @@ defmodule Cluster do
     ensure_epmd_started()
 
     # Turn node into a distributed node
-    _ = Node.start(@this_name, :shortnames)
+    {:ok, _pid} = Node.start(@this_name, :shortnames, 15_000)
 
     {:ok, _peer, node} = :peer.start(%{name: @other_name, longnames: false})
     :ok = add_code_paths(node)
