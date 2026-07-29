@@ -1,48 +1,18 @@
-[![mix test](https://github.com/jechol/dist_limiter/workflows/mix%20test/badge.svg)](https://github.com/jechol/dist_limiter/actions)
+[![mix test](https://github.com/jechol/dist_limiter/actions/workflows/mix_test.yml/badge.svg)](https://github.com/jechol/dist_limiter/actions/workflows/mix_test.yml)
 [![Hex version badge](https://img.shields.io/hexpm/v/dist_limiter)](https://hex.pm/packages/dist_limiter)
 [![License badge](https://img.shields.io/hexpm/l/dist_limiter)](https://github.com/jechol/dist_limiter/blob/main/LICENSE.md)
+
 # DistLimiter
 
-Distributed rate limiter.
+DistLimiter is an in-memory sliding-window rate limiter shared by connected
+Erlang nodes. It is intended for low-traffic workloads where simple distributed
+coordination is more important than maximum throughput.
 
-Requires Elixir 1.18 or later and Erlang/OTP 25 or later.
-
-## Features
-
-### Distributed
-Built on top of Erlang/OTP's `:pg`, nodes which are interested in the same resource and rate automatically form a process group. Calls to `consume/3` for that group are serialized across connected nodes before the local counter is updated.
-### Garbage collection
-Member processes automatically stop when `window` milliseconds elapsed after last `consume` on the node.
-
-### Sliding window algorithm
-`dist_limiter` implemented sliding window algorithm.
-
-
-## Usage
-
-Let's say we want to limit password challenge from IP "a.b.c.d" to at most 3 times a hour.
-
-```elixir
-iex(1)> resource = {:ip, "a.b.c.d", :challenge_password}                             
-{:ip, "a.b.c.d", :challenge_password}
-iex(2)> limit = {3600 * 1000, 3}
-{3600000, 3}
-iex(3)> DistLimiter.get_remaining(resource, limit)                                        
-3
-iex(4)> DistLimiter.consume(resource, limit, 1)   
-{:ok, 2}
-iex(5)> DistLimiter.consume(resource, limit, 1)
-{:ok, 1}
-iex(6)> DistLimiter.consume(resource, limit, 1)
-{:ok, 0}
-iex(7)> DistLimiter.consume(resource, limit, 1)
-{:error, :overflow}
-```
-
+It requires Elixir 1.18 or later and Erlang/OTP 25 or later.
 
 ## Installation
 
-Add `dist_limiter` to your list of dependencies in `mix.exs`:
+Add `dist_limiter` to the dependencies in `mix.exs`:
 
 ```elixir
 def deps do
@@ -51,3 +21,96 @@ def deps do
   ]
 end
 ```
+
+## Rate limits
+
+A rate is a `{window_in_milliseconds, limit}` tuple. The following rate allows
+three operations in any one-hour sliding window:
+
+```elixir
+rate = {60 * 60 * 1_000, 3}
+```
+
+The resource can be any Erlang term. Include every dimension that should have
+an independent limit:
+
+```elixir
+resource = {:password_challenge, client_ip}
+```
+
+The same resource with a different rate is tracked independently.
+
+## Immediate consumption
+
+`consume/3` either consumes the requested count immediately or returns an
+overflow error:
+
+```elixir
+iex> resource = {:password_challenge, "192.0.2.10"}
+iex> rate = {60 * 60 * 1_000, 3}
+iex> DistLimiter.consume(resource, rate, 1)
+{:ok, 2}
+iex> DistLimiter.consume(resource, rate, 2)
+{:ok, 0}
+iex> DistLimiter.consume(resource, rate, 1)
+{:error, :overflow}
+iex> DistLimiter.get_remaining(resource, rate)
+0
+```
+
+The number in `{:ok, remaining}` is the capacity left immediately after that
+consumption.
+
+## Waiting for capacity
+
+`wait/4` blocks until it can atomically consume the requested count:
+
+```elixir
+case DistLimiter.wait(resource, rate, 1, 5_000) do
+  {:ok, remaining} ->
+    run_limited_operation()
+
+  {:error, :timeout} ->
+    retry_later()
+
+  {:error, :count_exceeds_limit} ->
+    reject_request()
+end
+```
+
+The count defaults to `1` and the timeout defaults to `:infinity`:
+
+```elixir
+{:ok, remaining} = DistLimiter.wait(resource, rate)
+```
+
+The waiting process is monitored. Its queue entry is removed without consuming
+capacity if it exits, and a timed-out call also leaves no reservation behind.
+Waiters for the same resource and rate are served FIFO on each node. Immediate
+`consume/3` calls and waiters on other nodes are not part of that local FIFO
+ordering, so the library does not promise cluster-wide fairness.
+
+If `count` is greater than the rate's limit, waiting can never succeed and
+returns `{:error, :count_exceeds_limit}` immediately. A timeout of `0` only
+succeeds when capacity is available immediately.
+
+## Distribution model
+
+Each node records its own consumption in a process registered with `:pg`.
+Operations for the same resource and rate are serialized across connected
+nodes with a `:global` lock, then all active counters are read to enforce the
+cluster-wide limit atomically.
+
+This model has a few operational consequences:
+
+- Nodes must be connected as an Erlang cluster.
+- State is held only in memory. Restarting the application or a node discards
+  the counters on that node.
+- A network partition lets each partition enforce its own view of the limit.
+  The combined traffic can therefore exceed the configured limit until the
+  cluster reconnects.
+- The distributed lock favors simplicity over high throughput. DistLimiter is
+  not designed for hot rate-limit keys.
+
+Counter processes stop automatically after their last record has fallen out of
+the sliding window.
