@@ -10,18 +10,18 @@ defmodule DistLimiterTest do
   test "shares consumption across nodes", %{resource: resource} do
     rate = {250, 2}
 
-    assert DistLimiter.consume(resource, rate, 1) == {:ok, 1}
-    assert remote_call(DistLimiter, :consume, [resource, rate, 1]) == {:ok, 0}
+    assert DistLimiter.try_consume(resource, rate, 1) == {:ok, 1}
+    assert remote_call(DistLimiter, :try_consume, [resource, rate, 1]) == {:ok, 0}
 
-    assert DistLimiter.get_remaining(resource, rate) == 0
-    assert remote_call(DistLimiter, :get_remaining, [resource, rate]) == 0
-    assert DistLimiter.consume(resource, rate, 1) == {:error, :overflow}
+    assert DistLimiter.remaining(resource, rate) == 0
+    assert remote_call(DistLimiter, :remaining, [resource, rate]) == 0
+    assert DistLimiter.try_consume(resource, rate, 1) == {:error, :overflow}
 
     members = :pg.get_members(DistLimiter, group(resource, rate))
     assert length(members) == 2
     assert_processes_stop(members, 500)
 
-    assert DistLimiter.get_remaining(resource, rate) == 2
+    assert DistLimiter.remaining(resource, rate) == 2
     assert :pg.get_members(DistLimiter, group(resource, rate)) == []
     assert :pg.get_local_members(DistLimiter, group(resource, rate)) == []
   end
@@ -36,7 +36,7 @@ defmodule DistLimiterTest do
           send(parent, {:ready, self()})
 
           receive do
-            :consume -> DistLimiter.consume(resource, rate, 1)
+            :try_consume -> DistLimiter.try_consume(resource, rate, 1)
           end
         end)
       end
@@ -47,7 +47,7 @@ defmodule DistLimiterTest do
         pid
       end
 
-    Enum.each(task_pids, &send(&1, :consume))
+    Enum.each(task_pids, &send(&1, :try_consume))
     results = Enum.map(tasks, &Task.await/1)
 
     assert Enum.count(results, &(&1 == {:ok, 0})) == 1
@@ -58,9 +58,9 @@ defmodule DistLimiterTest do
     rate = {5_000, 1}
 
     request_id =
-      :erpc.send_request(Cluster.other_node(), DistLimiter, :consume, [resource, rate, 1])
+      :erpc.send_request(Cluster.other_node(), DistLimiter, :try_consume, [resource, rate, 1])
 
-    local_result = DistLimiter.consume(resource, rate, 1)
+    local_result = DistLimiter.try_consume(resource, rate, 1)
     remote_result = :erpc.receive_response(request_id)
 
     assert Enum.sort([local_result, remote_result]) ==
@@ -71,43 +71,43 @@ defmodule DistLimiterTest do
     short_rate = {500, 1}
     long_rate = {1_000, 2}
 
-    assert DistLimiter.consume(resource, short_rate, 1) == {:ok, 0}
-    assert DistLimiter.consume(resource, long_rate, 1) == {:ok, 1}
+    assert DistLimiter.try_consume(resource, short_rate, 1) == {:ok, 0}
+    assert DistLimiter.try_consume(resource, long_rate, 1) == {:ok, 1}
 
-    assert DistLimiter.get_remaining(resource, short_rate) == 0
-    assert DistLimiter.get_remaining(resource, long_rate) == 1
+    assert DistLimiter.remaining(resource, short_rate) == 0
+    assert DistLimiter.remaining(resource, long_rate) == 1
   end
 
   test "supports a zero limit", %{resource: resource} do
-    assert DistLimiter.get_remaining(resource, {100, 0}) == 0
+    assert DistLimiter.remaining(resource, {100, 0}) == 0
 
-    assert DistLimiter.consume(resource, {100, 0}, 1) ==
+    assert DistLimiter.try_consume(resource, {100, 0}, 1) ==
              {:error, :count_exceeds_limit}
 
-    assert DistLimiter.wait(resource, {100, 0}) == {:error, :count_exceeds_limit}
+    assert DistLimiter.consume(resource, {100, 0}, 1, :infinity) == {:error, :count_exceeds_limit}
   end
 
   test "distinguishes impossible counts from temporary overflow", %{resource: resource} do
     rate = {5_000, 2}
 
-    assert DistLimiter.consume(resource, rate, 3) ==
+    assert DistLimiter.try_consume(resource, rate, 3) ==
              {:error, :count_exceeds_limit}
 
-    assert DistLimiter.consume(resource, rate, 2) == {:ok, 0}
-    assert DistLimiter.consume(resource, rate, 1) == {:error, :overflow}
+    assert DistLimiter.try_consume(resource, rate, 2) == {:ok, 0}
+    assert DistLimiter.try_consume(resource, rate, 1) == {:error, :overflow}
   end
 
   test "rejects invalid rates and counts", %{resource: resource} do
-    assert_raise ArgumentError, fn -> DistLimiter.consume(resource, {0, 1}, 1) end
-    assert_raise ArgumentError, fn -> DistLimiter.consume(resource, {100, -1}, 1) end
-    assert_raise ArgumentError, fn -> DistLimiter.consume(resource, {100, 1}, 0) end
-    assert_raise ArgumentError, fn -> DistLimiter.get_remaining(resource, {-1, 1}) end
-    assert_raise ArgumentError, fn -> DistLimiter.wait(resource, {100, 1}, 1, -1) end
+    assert_raise ArgumentError, fn -> DistLimiter.try_consume(resource, {0, 1}, 1) end
+    assert_raise ArgumentError, fn -> DistLimiter.try_consume(resource, {100, -1}, 1) end
+    assert_raise ArgumentError, fn -> DistLimiter.try_consume(resource, {100, 1}, 0) end
+    assert_raise ArgumentError, fn -> DistLimiter.remaining(resource, {-1, 1}) end
+    assert_raise ArgumentError, fn -> DistLimiter.consume(resource, {100, 1}, 1, -1) end
   end
 
   test "restarts counters with the pg scope", %{resource: resource} do
     rate = {5_000, 1}
-    assert DistLimiter.consume(resource, rate, 1) == {:ok, 0}
+    assert DistLimiter.try_consume(resource, rate, 1) == {:ok, 0}
 
     pg = Process.whereis(DistLimiter)
     dynamic_supervisor = Process.whereis(DistLimiter.DynamicSupervisor)
@@ -129,7 +129,7 @@ defmodule DistLimiterTest do
         Process.whereis(DistLimiter.Waiter) not in [nil, waiter]
     end)
 
-    assert DistLimiter.get_remaining(resource, rate) == 1
+    assert DistLimiter.remaining(resource, rate) == 1
   end
 
   defp remote_call(module, function, arguments) do

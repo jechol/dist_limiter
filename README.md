@@ -42,33 +42,33 @@ The same resource with a different rate is tracked independently.
 
 ## Immediate consumption
 
-`consume/3` either consumes the requested count immediately or returns an
+`try_consume/3` either consumes the requested count immediately or returns an
 overflow error:
 
 ```elixir
 iex> resource = {:password_challenge, "192.0.2.10"}
 iex> rate = {60 * 60 * 1_000, 3}
-iex> DistLimiter.consume(resource, rate, 1)
+iex> DistLimiter.try_consume(resource, rate, 1)
 {:ok, 2}
-iex> DistLimiter.consume(resource, rate, 2)
+iex> DistLimiter.try_consume(resource, rate, 2)
 {:ok, 0}
-iex> DistLimiter.consume(resource, rate, 1)
+iex> DistLimiter.try_consume(resource, rate, 1)
 {:error, :overflow}
-iex> DistLimiter.get_remaining(resource, rate)
+iex> DistLimiter.remaining(resource, rate)
 0
 ```
 
 The number in `{:ok, remaining}` is the capacity left immediately after that
 consumption. If the requested count is greater than the rate's limit,
-`consume/3` returns `{:error, :count_exceeds_limit}` instead of the temporary
+`try_consume/3` returns `{:error, :count_exceeds_limit}` instead of the temporary
 `{:error, :overflow}`.
 
 ## Waiting for capacity
 
-`wait/4` blocks until it can atomically consume the requested count:
+`consume/4` blocks until it can atomically consume the requested count:
 
 ```elixir
-case DistLimiter.wait(resource, rate, 1, 5_000) do
+case DistLimiter.consume(resource, rate, 1, 5_000) do
   {:ok, remaining} ->
     run_limited_operation()
 
@@ -80,16 +80,16 @@ case DistLimiter.wait(resource, rate, 1, 5_000) do
 end
 ```
 
-The count defaults to `1` and the timeout defaults to `:infinity`:
+Pass `:infinity` explicitly to wait without a deadline:
 
 ```elixir
-{:ok, remaining} = DistLimiter.wait(resource, rate)
+{:ok, remaining} = DistLimiter.consume(resource, rate, 1, :infinity)
 ```
 
 The waiting process is monitored. Its queue entry is removed without consuming
 capacity if it exits, and a timed-out call also leaves no reservation behind.
 Waiters for the same resource and rate are served FIFO on each node. Immediate
-`consume/3` calls and waiters on other nodes are not part of that local FIFO
+`try_consume/3` calls and waiters on other nodes are not part of that local FIFO
 ordering, so the library does not promise cluster-wide fairness.
 
 If `count` is greater than the rate's limit, waiting can never succeed and

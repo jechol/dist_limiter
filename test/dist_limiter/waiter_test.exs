@@ -7,37 +7,37 @@ defmodule DistLimiter.WaiterTest do
   end
 
   test "consumes immediately when capacity is available", %{resource: resource} do
-    assert DistLimiter.wait(resource, {1_000, 2}) == {:ok, 1}
+    assert DistLimiter.consume(resource, {1_000, 2}, 1, :infinity) == {:ok, 1}
   end
 
   test "waits for capacity and consumes it", %{resource: resource} do
     rate = {200, 1}
-    assert DistLimiter.consume(resource, rate, 1) == {:ok, 0}
+    assert DistLimiter.try_consume(resource, rate, 1) == {:ok, 0}
 
-    task = Task.async(fn -> DistLimiter.wait(resource, rate) end)
+    task = Task.async(fn -> DistLimiter.consume(resource, rate, 1, :infinity) end)
 
     assert Task.yield(task, 30) == nil
     assert Task.await(task, 1_000) == {:ok, 0}
-    assert DistLimiter.get_remaining(resource, rate) == 0
+    assert DistLimiter.remaining(resource, rate) == 0
   end
 
   test "returns without leaving a queued reservation after timeout", %{resource: resource} do
     rate = {5_000, 1}
-    assert DistLimiter.consume(resource, rate, 1) == {:ok, 0}
+    assert DistLimiter.try_consume(resource, rate, 1) == {:ok, 0}
 
-    assert DistLimiter.wait(resource, rate, 1, 50) == {:error, :timeout}
+    assert DistLimiter.consume(resource, rate, 1, 50) == {:error, :timeout}
     assert pending_count() == 0
-    assert DistLimiter.wait(resource, rate, 1, 0) == {:error, :timeout}
+    assert DistLimiter.consume(resource, rate, 1, 0) == {:error, :timeout}
   end
 
   test "times out a later waiter while the queue head remains blocked", %{resource: resource} do
     rate = {5_000, 1}
-    assert DistLimiter.consume(resource, rate, 1) == {:ok, 0}
+    assert DistLimiter.try_consume(resource, rate, 1) == {:ok, 0}
 
-    first = spawn(fn -> DistLimiter.wait(resource, rate) end)
+    first = spawn(fn -> DistLimiter.consume(resource, rate, 1, :infinity) end)
     assert_eventually(fn -> pending_count() == 1 end)
 
-    assert DistLimiter.wait(resource, rate, 1, 50) == {:error, :timeout}
+    assert DistLimiter.consume(resource, rate, 1, 50) == {:error, :timeout}
     assert pending_count() == 1
 
     Process.exit(first, :kill)
@@ -45,19 +45,20 @@ defmodule DistLimiter.WaiterTest do
   end
 
   test "rejects a count that can never fit", %{resource: resource} do
-    assert DistLimiter.wait(resource, {100, 1}, 2) == {:error, :count_exceeds_limit}
+    assert DistLimiter.consume(resource, {100, 1}, 2, :infinity) ==
+             {:error, :count_exceeds_limit}
   end
 
   test "removes a waiter when its calling process exits", %{resource: resource} do
     rate = {5_000, 1}
-    assert DistLimiter.consume(resource, rate, 1) == {:ok, 0}
+    assert DistLimiter.try_consume(resource, rate, 1) == {:ok, 0}
 
     parent = self()
 
     caller =
       spawn(fn ->
         send(parent, {:caller_ready, self()})
-        DistLimiter.wait(resource, rate)
+        DistLimiter.consume(resource, rate, 1, :infinity)
       end)
 
     assert_receive {:caller_ready, ^caller}
@@ -71,7 +72,7 @@ defmodule DistLimiter.WaiterTest do
     assert_receive {:DOWN, ^caller_ref, :process, ^caller, :killed}
 
     assert_eventually(fn -> pending_count() == 0 end)
-    assert DistLimiter.get_remaining(resource, rate) == 0
+    assert DistLimiter.remaining(resource, rate) == 0
 
     assert {:monitors, monitors} = Process.info(Process.whereis(DistLimiter.Waiter), :monitors)
     refute {:process, caller} in monitors
@@ -79,7 +80,7 @@ defmodule DistLimiter.WaiterTest do
 
   test "serves local waiters in FIFO order", %{resource: resource} do
     rate = {150, 1}
-    assert DistLimiter.consume(resource, rate, 1) == {:ok, 0}
+    assert DistLimiter.try_consume(resource, rate, 1) == {:ok, 0}
 
     start_waiter(self(), :first, resource, rate)
     assert_eventually(fn -> pending_count() == 1 end)
@@ -93,23 +94,23 @@ defmodule DistLimiter.WaiterTest do
 
   test "waits for capacity consumed on another node", %{resource: resource} do
     rate = {200, 1}
-    assert DistLimiter.consume(resource, rate, 1) == {:ok, 0}
+    assert DistLimiter.try_consume(resource, rate, 1) == {:ok, 0}
 
     request =
       :erpc.send_request(
         Cluster.other_node(),
         DistLimiter,
-        :wait,
+        :consume,
         [resource, rate, 1, 1_000]
       )
 
     assert :erpc.receive_response(request) == {:ok, 0}
-    assert DistLimiter.get_remaining(resource, rate) == 0
+    assert DistLimiter.remaining(resource, rate) == 0
   end
 
   defp start_waiter(parent, name, resource, rate) do
     spawn(fn ->
-      result = DistLimiter.wait(resource, rate)
+      result = DistLimiter.consume(resource, rate, 1, :infinity)
       send(parent, {:wait_finished, name, result})
     end)
   end

@@ -2,7 +2,7 @@ defmodule DistLimiter do
   @moduledoc """
   An in-memory sliding-window rate limiter for connected Erlang nodes.
 
-  See `consume/3`, `wait/4`, and `get_remaining/2` for the public API.
+  See `try_consume/3`, `consume/4`, and `remaining/2` for the public API.
   """
 
   @scope __MODULE__
@@ -12,7 +12,7 @@ defmodule DistLimiter do
   @type wait_timeout :: non_neg_integer() | :infinity
 
   @doc """
-  Consumes a count of resources if available.
+  Immediately tries to consume a count of resources.
 
   Returns `{:ok, remaining_count}` on success.
 
@@ -22,59 +22,58 @@ defmodule DistLimiter do
 
     ```
     iex> resource = {:ip, "a.b.c.d", :password_challenge, make_ref()}
-    iex> DistLimiter.consume(resource, {60000, 1}, 1)
+    iex> DistLimiter.try_consume(resource, {60000, 1}, 1)
     {:ok, 0}
-    iex> DistLimiter.consume(resource, {60000, 1}, 1)
+    iex> DistLimiter.try_consume(resource, {60000, 1}, 1)
     {:error, :overflow}
     ```
   """
-  @spec consume(resource(), rate(), pos_integer()) ::
+  @spec try_consume(resource(), rate(), pos_integer()) ::
           {:ok, non_neg_integer()}
           | {:error, :overflow | :count_exceeds_limit}
-  def consume(resource, {window, limit} = rate, count)
+  def try_consume(resource, {window, limit} = rate, count)
       when is_integer(window) and window > 0 and is_integer(limit) and limit >= 0 and
              is_integer(count) and count > 0 do
-    case try_consume(resource, rate, count) do
+    case attempt_consume(resource, rate, count) do
       {:ok, remaining} -> {:ok, remaining}
       {:wait, _retry_after} -> {:error, :overflow}
       {:error, :count_exceeds_limit} -> {:error, :count_exceeds_limit}
     end
   end
 
-  def consume(_resource, rate, count) do
+  def try_consume(_resource, rate, count) do
     raise ArgumentError,
           "expected rate to be {positive_window, non_negative_limit} and count to be positive, " <>
             "got: rate=#{inspect(rate)}, count=#{inspect(count)}"
   end
 
   @doc """
-  Waits until a count can be consumed.
+  Waits up to `timeout` until a count can be consumed.
 
   The calling process is monitored while it waits. If it exits, its queue entry
   is removed without consuming anything.
 
-  `timeout` is measured in milliseconds and defaults to `:infinity`.
+  `timeout` is measured in milliseconds. Pass `:infinity` to wait without a
+  deadline.
 
   Returns `{:error, :timeout}` when the timeout elapses, or
   `{:error, :count_exceeds_limit}` when `count` can never fit within the limit.
 
       iex> resource = {:job, make_ref()}
-      iex> DistLimiter.wait(resource, {60_000, 1})
+      iex> DistLimiter.consume(resource, {60_000, 1}, 1, :infinity)
       {:ok, 0}
   """
-  @spec wait(resource(), rate(), pos_integer(), wait_timeout()) ::
+  @spec consume(resource(), rate(), pos_integer(), wait_timeout()) ::
           {:ok, non_neg_integer()}
           | {:error, :timeout | :count_exceeds_limit}
-  def wait(resource, rate, count \\ 1, timeout \\ :infinity)
-
-  def wait(resource, {window, limit} = rate, count, timeout)
+  def consume(resource, {window, limit} = rate, count, timeout)
       when is_integer(window) and window > 0 and is_integer(limit) and limit >= 0 and
              is_integer(count) and count > 0 and
              (timeout == :infinity or (is_integer(timeout) and timeout >= 0)) do
     DistLimiter.Waiter.wait(resource, rate, count, timeout)
   end
 
-  def wait(_resource, rate, count, timeout) do
+  def consume(_resource, rate, count, timeout) do
     raise ArgumentError,
           "expected rate to be {positive_window, non_negative_limit}, count to be positive, " <>
             "and timeout to be a non-negative integer or :infinity, " <>
@@ -86,16 +85,16 @@ defmodule DistLimiter do
 
     ```
     iex> resource = {:ip, "a.b.c.d", :sign_up, make_ref()}
-    iex> DistLimiter.get_remaining(resource, {60000, 1})
+    iex> DistLimiter.remaining(resource, {60000, 1})
     1
-    iex> DistLimiter.consume(resource, {60000, 1}, 1)
+    iex> DistLimiter.try_consume(resource, {60000, 1}, 1)
     {:ok, 0}
-    iex> DistLimiter.get_remaining(resource, {60000, 1})
+    iex> DistLimiter.remaining(resource, {60000, 1})
     0
     ```
   """
-  @spec get_remaining(resource(), rate()) :: non_neg_integer()
-  def get_remaining(resource, {window, limit} = rate)
+  @spec remaining(resource(), rate()) :: non_neg_integer()
+  def remaining(resource, {window, limit} = rate)
       when is_integer(window) and window > 0 and is_integer(limit) and limit >= 0 do
     with_resource_lock(resource, rate, fn ->
       {consumed, _expirations} = get_snapshot(resource, rate)
@@ -103,17 +102,17 @@ defmodule DistLimiter do
     end)
   end
 
-  def get_remaining(_resource, rate) do
+  def remaining(_resource, rate) do
     raise ArgumentError,
           "expected rate to be {positive_window, non_negative_limit}, got: #{inspect(rate)}"
   end
 
   @doc false
-  def try_consume(_resource, {_window, limit}, count) when count > limit do
+  def attempt_consume(_resource, {_window, limit}, count) when count > limit do
     {:error, :count_exceeds_limit}
   end
 
-  def try_consume(resource, {_window, limit} = rate, count) do
+  def attempt_consume(resource, {_window, limit} = rate, count) do
     with_resource_lock(resource, rate, fn ->
       {consumed, expirations} = get_snapshot(resource, rate)
 
