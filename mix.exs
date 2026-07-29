@@ -33,6 +33,7 @@ defmodule DistLimiter.MixProject do
 
   defp package do
     [
+      files: ~w(lib .formatter.exs mix.exs README.md LICENSE.md usage-rules.md),
       licenses: ["MIT"],
       links: %{"GitHub" => "https://github.com/jechol/dist_limiter"},
       maintainers: ["Jechol Lee(mr.jechol@gmail.com)"]
@@ -46,7 +47,8 @@ defmodule DistLimiter.MixProject do
       canonical: "http://hexdocs.pm/dist_limiter",
       source_url: "https://github.com/jechol/dist_limiter",
       extras: [
-        "README.md"
+        "README.md",
+        "usage-rules.md"
       ]
     ]
   end

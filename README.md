@@ -114,3 +114,10 @@ This model has a few operational consequences:
 
 Counter processes stop automatically after their last record has fallen out of
 the sliding window.
+
+## Usage rules for coding agents
+
+The Hex package includes `usage-rules.md`. Projects using
+[`usage_rules`](https://hexdocs.pm/usage_rules) can include `:dist_limiter` (or
+use `:all`) in their `usage_rules` configuration and run
+`mix usage_rules.sync` to import the library-specific guidance.
