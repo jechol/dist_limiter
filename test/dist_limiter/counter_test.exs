@@ -12,7 +12,8 @@ defmodule DistLimiter.CounterTest do
 
     assert :ok = Counter.increment(pid, 1)
     assert :ok = Counter.increment(pid, 2)
-    assert Counter.get_count(pid, 200) == 3
+    assert {3, expirations} = Counter.snapshot(pid, 200)
+    assert Enum.sum_by(expirations, &elem(&1, 1)) == 3
   end
 
   test "increment resets the expiration timer", %{resource: resource} do
@@ -32,14 +33,14 @@ defmodule DistLimiter.CounterTest do
     ref = Process.monitor(pid)
 
     assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 250
-    assert Counter.get_count(pid, 100) == 0
+    assert Counter.snapshot(pid, 100) == {0, []}
   end
 
   test "returns zero for a dead local process" do
     pid = spawn(fn -> :ok end)
     assert_process_stops(pid)
 
-    assert Counter.get_count(pid, 100) == 0
+    assert Counter.snapshot(pid, 100) == {0, []}
   end
 
   test "returns zero for a dead remote process" do
@@ -47,7 +48,7 @@ defmodule DistLimiter.CounterTest do
     pid = Cluster.rpc_other_node(Kernel, :spawn, [Process, :sleep, [0]])
     assert_process_stops(pid)
 
-    assert Counter.get_count(pid, 100) == 0
+    assert Counter.snapshot(pid, 100) == {0, []}
   end
 
   defp start_counter(resource, rate) do

@@ -24,18 +24,18 @@ defmodule DistLimiter.Counter do
 
   def callback_mode, do: [:state_functions, :state_enter]
 
-  def get_count(pid, window) do
+  def snapshot(pid, window) do
     try do
-      :gen_statem.call(pid, {:get_count, window}, @call_timeout)
+      :gen_statem.call(pid, {:snapshot, window}, @call_timeout)
     catch
       :exit, {:noproc, _} ->
-        0
+        {0, []}
 
       :exit, {:normal, _} ->
-        0
+        {0, []}
 
       :exit, {{:nodedown, _node}, _} ->
-        0
+        {0, []}
     end
   end
 
@@ -62,12 +62,10 @@ defmodule DistLimiter.Counter do
 
   def counting(
         {:call, from},
-        {:get_count, window},
+        {:snapshot, window},
         data
       ) do
-    min_ts = now() - window
-
-    {:keep_state_and_data, [{:reply, from, Data.count_sum(data, min_ts)}]}
+    {:keep_state_and_data, [{:reply, from, Data.snapshot(data, now(), window)}]}
   end
 
   def counting(:state_timeout, :stop, %Data{}) do

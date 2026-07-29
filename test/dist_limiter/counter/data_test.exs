@@ -12,7 +12,6 @@ defmodule DistLimiter.Counter.DataTest do
       |> Data.append({1_501, 7})
 
     assert data.records == [{1_501, 7}, {1_000, 5}]
-    assert data.total == 12
   end
 
   test "append keeps records on the window boundary" do
@@ -22,18 +21,19 @@ defmodule DistLimiter.Counter.DataTest do
       |> Data.append({2_000, 3})
 
     assert data.records == [{2_000, 3}, {1_000, 2}]
-    assert data.total == 5
   end
 
-  test "count_sum can query a narrower window than the stored window" do
+  test "snapshot returns the count and time until each record expires" do
     data =
       Data.new(1_000)
       |> Data.append({1_000, 2})
       |> Data.append({1_500, 3})
       |> Data.append({2_000, 5})
 
-    assert Data.count_sum(data, 1_000) == 10
-    assert Data.count_sum(data, 1_501) == 5
-    assert Data.count_sum(data, 2_001) == 0
+    assert Data.snapshot(data, 2_000, 1_000) ==
+             {10, [{1, 2}, {501, 3}, {1_001, 5}]}
+
+    assert Data.snapshot(data, 2_000, 499) == {5, [{500, 5}]}
+    assert Data.snapshot(data, 3_001, 1_000) == {0, []}
   end
 end

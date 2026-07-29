@@ -81,6 +81,7 @@ defmodule DistLimiterTest do
   test "supports a zero limit", %{resource: resource} do
     assert DistLimiter.get_remaining(resource, {100, 0}) == 0
     assert DistLimiter.consume(resource, {100, 0}, 1) == {:error, :overflow}
+    assert DistLimiter.wait(resource, {100, 0}) == {:error, :count_exceeds_limit}
   end
 
   test "rejects invalid rates and counts", %{resource: resource} do
@@ -88,6 +89,7 @@ defmodule DistLimiterTest do
     assert_raise ArgumentError, fn -> DistLimiter.consume(resource, {100, -1}, 1) end
     assert_raise ArgumentError, fn -> DistLimiter.consume(resource, {100, 1}, 0) end
     assert_raise ArgumentError, fn -> DistLimiter.get_remaining(resource, {-1, 1}) end
+    assert_raise ArgumentError, fn -> DistLimiter.wait(resource, {100, 1}, 1, -1) end
   end
 
   test "restarts counters with the pg scope", %{resource: resource} do
@@ -96,18 +98,22 @@ defmodule DistLimiterTest do
 
     pg = Process.whereis(DistLimiter)
     dynamic_supervisor = Process.whereis(DistLimiter.DynamicSupervisor)
+    waiter = Process.whereis(DistLimiter.Waiter)
     pg_ref = Process.monitor(pg)
     supervisor_ref = Process.monitor(dynamic_supervisor)
+    waiter_ref = Process.monitor(waiter)
 
     Process.exit(pg, :kill)
 
     assert_receive {:DOWN, ^pg_ref, :process, ^pg, :killed}
 
     assert_receive {:DOWN, ^supervisor_ref, :process, ^dynamic_supervisor, _reason}
+    assert_receive {:DOWN, ^waiter_ref, :process, ^waiter, _reason}
 
     assert_eventually(fn ->
       Process.whereis(DistLimiter) not in [nil, pg] and
-        Process.whereis(DistLimiter.DynamicSupervisor) not in [nil, dynamic_supervisor]
+        Process.whereis(DistLimiter.DynamicSupervisor) not in [nil, dynamic_supervisor] and
+        Process.whereis(DistLimiter.Waiter) not in [nil, waiter]
     end)
 
     assert DistLimiter.get_remaining(resource, rate) == 1
