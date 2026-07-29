@@ -42,8 +42,8 @@ The same resource with a different rate is tracked independently.
 
 ## Immediate consumption
 
-`try_consume/3` either consumes the requested count immediately or returns an
-overflow error:
+`try_consume/3` either consumes the requested count immediately or returns a
+rate-limit error with a retry hint:
 
 ```elixir
 iex> resource = {:password_challenge, "192.0.2.10"}
@@ -53,7 +53,7 @@ iex> GlobalRateLimiter.try_consume(resource, rate, 1)
 iex> GlobalRateLimiter.try_consume(resource, rate, 2)
 {:ok, 0}
 iex> GlobalRateLimiter.try_consume(resource, rate, 1)
-{:error, :overflow}
+{:error, {:rate_limited, retry_after_ms}}
 iex> GlobalRateLimiter.remaining(resource, rate)
 0
 ```
@@ -61,7 +61,9 @@ iex> GlobalRateLimiter.remaining(resource, rate)
 The number in `{:ok, remaining}` is the capacity left immediately after that
 consumption. If the requested count is greater than the rate's limit,
 `try_consume/3` returns `{:error, :count_exceeds_limit}` instead of the temporary
-`{:error, :overflow}`.
+`{:error, {:rate_limited, retry_after_ms}}`. The retry value is a millisecond
+hint from the current cluster snapshot; another caller may consume the capacity
+first.
 
 ## Waiting for capacity
 

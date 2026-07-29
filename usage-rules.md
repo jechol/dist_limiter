@@ -4,8 +4,9 @@
 
 - Use `GlobalRateLimiter.try_consume/3` when the operation must either start
   immediately or be rejected. It returns `{:ok, remaining}`,
-  `{:error, :overflow}` when current consumption leaves insufficient capacity, or
-  `{:error, :count_exceeds_limit}` when the requested count can never fit.
+  `{:error, {:rate_limited, retry_after_ms}}` when current consumption leaves
+  insufficient capacity, or `{:error, :count_exceeds_limit}` when the requested
+  count can never fit.
 - Use `GlobalRateLimiter.consume/4` when the caller may block until capacity is
   available. Prefer a finite timeout in request-handling processes.
 - `consume/4` consumes capacity before returning `{:ok, remaining}`. Do not call
@@ -20,7 +21,7 @@ rate = {60_000, 3}
 
 case GlobalRateLimiter.try_consume(resource, rate, 1) do
   {:ok, _remaining} -> perform_operation()
-  {:error, :overflow} -> reject_operation()
+  {:error, {:rate_limited, retry_after_ms}} -> retry_after(retry_after_ms)
   {:error, :count_exceeds_limit} -> reject_invalid_count()
 end
 ```
@@ -54,6 +55,8 @@ end
   capacity is immediately available.
 - FIFO ordering applies only to waiters for the same resource and rate on one
   node. Immediate consumers and waiters on other nodes may overtake them.
+- `retry_after_ms` is a hint from the current cluster snapshot, not a
+  reservation. Another caller may consume the capacity first.
 
 ## Distribution and operational limits
 

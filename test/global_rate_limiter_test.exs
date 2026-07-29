@@ -15,7 +15,11 @@ defmodule GlobalRateLimiterTest do
 
     assert GlobalRateLimiter.remaining(resource, rate) == 0
     assert remote_call(GlobalRateLimiter, :remaining, [resource, rate]) == 0
-    assert GlobalRateLimiter.try_consume(resource, rate, 1) == {:error, :overflow}
+
+    assert {:error, {:rate_limited, retry_after}} =
+             GlobalRateLimiter.try_consume(resource, rate, 1)
+
+    assert retry_after > 0
 
     members = :pg.get_members(GlobalRateLimiter, group(resource, rate))
     assert length(members) == 2
@@ -51,7 +55,7 @@ defmodule GlobalRateLimiterTest do
     results = Enum.map(tasks, &Task.await/1)
 
     assert Enum.count(results, &(&1 == {:ok, 0})) == 1
-    assert Enum.count(results, &(&1 == {:error, :overflow})) == 19
+    assert Enum.count(results, &match?({:error, {:rate_limited, _retry_after}}, &1)) == 19
   end
 
   test "serializes consumption across nodes", %{resource: resource} do
@@ -67,8 +71,12 @@ defmodule GlobalRateLimiterTest do
     local_result = GlobalRateLimiter.try_consume(resource, rate, 1)
     remote_result = :erpc.receive_response(request_id)
 
-    assert Enum.sort([local_result, remote_result]) ==
-             Enum.sort([{:ok, 0}, {:error, :overflow}])
+    assert Enum.count([local_result, remote_result], &(&1 == {:ok, 0})) == 1
+
+    assert Enum.count(
+             [local_result, remote_result],
+             &match?({:error, {:rate_limited, _retry_after}}, &1)
+           ) == 1
   end
 
   test "isolates different rates for the same resource", %{resource: resource} do
@@ -92,14 +100,18 @@ defmodule GlobalRateLimiterTest do
              {:error, :count_exceeds_limit}
   end
 
-  test "distinguishes impossible counts from temporary overflow", %{resource: resource} do
+  test "distinguishes impossible counts from temporary rate limiting", %{resource: resource} do
     rate = {5_000, 2}
 
     assert GlobalRateLimiter.try_consume(resource, rate, 3) ==
              {:error, :count_exceeds_limit}
 
     assert GlobalRateLimiter.try_consume(resource, rate, 2) == {:ok, 0}
-    assert GlobalRateLimiter.try_consume(resource, rate, 1) == {:error, :overflow}
+
+    assert {:error, {:rate_limited, retry_after}} =
+             GlobalRateLimiter.try_consume(resource, rate, 1)
+
+    assert retry_after > 0
   end
 
   test "rejects invalid rates and counts", %{resource: resource} do

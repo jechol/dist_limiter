@@ -13,6 +13,7 @@ old package or namespace.
 - Make distributed consumption atomic across connected nodes.
 - Add monitored waiting with local FIFO ordering and caller-owned timeouts.
 - Expose `try_consume/3`, `consume/4`, and `remaining/2` as the public API.
+- Return millisecond retry hints with `:rate_limited` rejections.
 - Distinguish permanently impossible counts from temporary rate-limit
   exhaustion.
 - Require Elixir 1.18 or later and Erlang/OTP 25 or later.

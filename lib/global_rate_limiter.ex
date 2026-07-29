@@ -9,6 +9,7 @@ defmodule GlobalRateLimiter do
 
   @type resource :: term()
   @type rate :: {window :: pos_integer(), limit :: non_neg_integer()}
+  @type retry_after :: pos_integer()
   @type wait_timeout :: non_neg_integer() | :infinity
 
   @doc """
@@ -16,27 +17,33 @@ defmodule GlobalRateLimiter do
 
   Returns `{:ok, remaining_count}` on success.
 
-  Returns `{:error, :overflow}` when current consumption leaves insufficient
-  capacity, or `{:error, :count_exceeds_limit}` when `count` can never fit
-  within the limit.
+  Returns `{:error, {:rate_limited, retry_after}}` when current consumption
+  leaves insufficient capacity. `retry_after` is a millisecond hint based on
+  the current cluster snapshot.
+
+  Returns `{:error, :count_exceeds_limit}` when `count` can never fit within
+  the limit.
 
     ```
     iex> resource = {:ip, "a.b.c.d", :password_challenge, make_ref()}
     iex> GlobalRateLimiter.try_consume(resource, {60000, 1}, 1)
     {:ok, 0}
-    iex> GlobalRateLimiter.try_consume(resource, {60000, 1}, 1)
-    {:error, :overflow}
+    iex> match?(
+    ...>   {:error, {:rate_limited, retry_after}} when is_integer(retry_after),
+    ...>   GlobalRateLimiter.try_consume(resource, {60000, 1}, 1)
+    ...> )
+    true
     ```
   """
   @spec try_consume(resource(), rate(), pos_integer()) ::
           {:ok, non_neg_integer()}
-          | {:error, :overflow | :count_exceeds_limit}
+          | {:error, {:rate_limited, retry_after()} | :count_exceeds_limit}
   def try_consume(resource, {window, limit} = rate, count)
       when is_integer(window) and window > 0 and is_integer(limit) and limit >= 0 and
              is_integer(count) and count > 0 do
     case attempt_consume(resource, rate, count) do
       {:ok, remaining} -> {:ok, remaining}
-      {:wait, _retry_after} -> {:error, :overflow}
+      {:wait, retry_after} -> {:error, {:rate_limited, retry_after}}
       {:error, :count_exceeds_limit} -> {:error, :count_exceeds_limit}
     end
   end
