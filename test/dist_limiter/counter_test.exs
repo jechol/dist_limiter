@@ -3,50 +3,62 @@ defmodule DistLimiter.CounterTest do
 
   alias DistLimiter.Counter
 
-  test "count", %{test: resource} do
-    {:ok, pid} = Counter.start_link({resource, {200, 10}})
-    Counter.count_up(pid, resource, 1)
-    Counter.count_up(pid, resource, 1)
-
-    assert Counter.get_count(pid, resource, 200) == 2
+  setup context do
+    {:ok, resource: {context.test, make_ref()}}
   end
 
-  test "count -> stop", %{test: resource} do
-    {:ok, pid} = Counter.start_link({resource, {100, 10}})
+  test "increments synchronously", %{resource: resource} do
+    pid = start_counter(resource, {200, 10})
 
-    Process.sleep(50)
-    Counter.count_up(pid, resource, 1)
-
-    Process.sleep(70)
-    assert Process.alive?(pid)
-
-    Process.sleep(70)
-    refute Process.alive?(pid)
-
-    assert Counter.get_count(pid, resource, 100) == 0
+    assert :ok = Counter.increment(pid, 1)
+    assert :ok = Counter.increment(pid, 2)
+    assert Counter.get_count(pid, 200) == 3
   end
 
-  test "stop", %{test: resource} do
-    {:ok, pid} = Counter.start_link({resource, {100, 10}})
-
-    Process.sleep(200)
-    refute Process.alive?(pid)
-
-    assert Counter.get_count(pid, resource, 100) == 0
-  end
-
-  test "get_count for local dead process", %{test: resource} do
-    local_dead_pid = spawn(Process, :sleep, [0])
-
+  test "increment resets the expiration timer", %{resource: resource} do
+    window = 200
+    pid = start_counter(resource, {window, 10})
     Process.sleep(100)
-    assert Counter.get_count(local_dead_pid, resource, 100) == 0
+
+    assert :ok = Counter.increment(pid, 1)
+    ref = Process.monitor(pid)
+
+    refute_receive {:DOWN, ^ref, :process, ^pid, _reason}, 150
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 150
   end
 
-  test "get_count for remote dead process", %{test: resource} do
+  test "stops after the window elapses", %{resource: resource} do
+    pid = start_counter(resource, {100, 10})
+    ref = Process.monitor(pid)
+
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 250
+    assert Counter.get_count(pid, 100) == 0
+  end
+
+  test "returns zero for a dead local process" do
+    pid = spawn(fn -> :ok end)
+    assert_process_stops(pid)
+
+    assert Counter.get_count(pid, 100) == 0
+  end
+
+  test "returns zero for a dead remote process" do
     Cluster.ensure_other_node_started()
-    remote_dead_pid = Cluster.rpc_other_node(Kernel, :spawn, [Process, :sleep, [0]])
+    pid = Cluster.rpc_other_node(Kernel, :spawn, [Process, :sleep, [0]])
+    assert_process_stops(pid)
 
-    Process.sleep(100)
-    assert Counter.get_count(remote_dead_pid, resource, 100) == 0
+    assert Counter.get_count(pid, 100) == 0
+  end
+
+  defp start_counter(resource, rate) do
+    group = {resource, rate}
+    {:ok, pid} = Counter.start_link({group, rate, 0})
+    pid
+  end
+
+  defp assert_process_stops(pid) do
+    ref = Process.monitor(pid)
+    assert_receive {:DOWN, ^ref, :process, ^pid, reason}
+    assert reason in [:normal, :noproc]
   end
 end

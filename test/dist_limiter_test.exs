@@ -2,59 +2,142 @@ defmodule DistLimiterTest do
   use ExUnit.Case, async: false
   doctest DistLimiter
 
-  setup do
+  setup context do
     Cluster.ensure_other_node_started()
-    :ok
+    {:ok, resource: {context.test, make_ref()}}
   end
 
-  @gap 300
+  test "shares consumption across nodes", %{resource: resource} do
+    rate = {250, 2}
 
-  def do_test(resource, first, second, children) do
-    before_children = DynamicSupervisor.count_children(DistLimiter.DynamicSupervisor).workers
-    max = {@gap * 5, 2}
+    assert DistLimiter.consume(resource, rate, 1) == {:ok, 1}
+    assert remote_call(DistLimiter, :consume, [resource, rate, 1]) == {:ok, 0}
 
-    call = fn node ->
-      case node do
-        :local -> DistLimiter.consume(resource, max, 1)
-        :remote -> Cluster.rpc_other_node(DistLimiter, :consume, [resource, max, 1])
+    assert DistLimiter.get_remaining(resource, rate) == 0
+    assert remote_call(DistLimiter, :get_remaining, [resource, rate]) == 0
+    assert DistLimiter.consume(resource, rate, 1) == {:error, :overflow}
+
+    members = :pg.get_members(DistLimiter, group(resource, rate))
+    assert length(members) == 2
+    assert_processes_stop(members, 500)
+
+    assert DistLimiter.get_remaining(resource, rate) == 2
+    assert :pg.get_members(DistLimiter, group(resource, rate)) == []
+    assert :pg.get_local_members(DistLimiter, group(resource, rate)) == []
+  end
+
+  test "serializes concurrent consumption on one node", %{resource: resource} do
+    rate = {5_000, 1}
+    parent = self()
+
+    tasks =
+      for _ <- 1..20 do
+        Task.async(fn ->
+          send(parent, {:ready, self()})
+
+          receive do
+            :consume -> DistLimiter.consume(resource, rate, 1)
+          end
+        end)
       end
+
+    task_pids =
+      for _ <- tasks do
+        assert_receive {:ready, pid}
+        pid
+      end
+
+    Enum.each(task_pids, &send(&1, :consume))
+    results = Enum.map(tasks, &Task.await/1)
+
+    assert Enum.count(results, &(&1 == {:ok, 0})) == 1
+    assert Enum.count(results, &(&1 == {:error, :overflow})) == 19
+  end
+
+  test "serializes consumption across nodes", %{resource: resource} do
+    rate = {5_000, 1}
+
+    request_id =
+      :erpc.send_request(Cluster.other_node(), DistLimiter, :consume, [resource, rate, 1])
+
+    local_result = DistLimiter.consume(resource, rate, 1)
+    remote_result = :erpc.receive_response(request_id)
+
+    assert Enum.sort([local_result, remote_result]) ==
+             Enum.sort([{:ok, 0}, {:error, :overflow}])
+  end
+
+  test "isolates different rates for the same resource", %{resource: resource} do
+    short_rate = {500, 1}
+    long_rate = {1_000, 2}
+
+    assert DistLimiter.consume(resource, short_rate, 1) == {:ok, 0}
+    assert DistLimiter.consume(resource, long_rate, 1) == {:ok, 1}
+
+    assert DistLimiter.get_remaining(resource, short_rate) == 0
+    assert DistLimiter.get_remaining(resource, long_rate) == 1
+  end
+
+  test "supports a zero limit", %{resource: resource} do
+    assert DistLimiter.get_remaining(resource, {100, 0}) == 0
+    assert DistLimiter.consume(resource, {100, 0}, 1) == {:error, :overflow}
+  end
+
+  test "rejects invalid rates and counts", %{resource: resource} do
+    assert_raise ArgumentError, fn -> DistLimiter.consume(resource, {0, 1}, 1) end
+    assert_raise ArgumentError, fn -> DistLimiter.consume(resource, {100, -1}, 1) end
+    assert_raise ArgumentError, fn -> DistLimiter.consume(resource, {100, 1}, 0) end
+    assert_raise ArgumentError, fn -> DistLimiter.get_remaining(resource, {-1, 1}) end
+  end
+
+  test "restarts counters with the pg scope", %{resource: resource} do
+    rate = {5_000, 1}
+    assert DistLimiter.consume(resource, rate, 1) == {:ok, 0}
+
+    pg = Process.whereis(DistLimiter)
+    dynamic_supervisor = Process.whereis(DistLimiter.DynamicSupervisor)
+    pg_ref = Process.monitor(pg)
+    supervisor_ref = Process.monitor(dynamic_supervisor)
+
+    Process.exit(pg, :kill)
+
+    assert_receive {:DOWN, ^pg_ref, :process, ^pg, :killed}
+
+    assert_receive {:DOWN, ^supervisor_ref, :process, ^dynamic_supervisor, _reason}
+
+    assert_eventually(fn ->
+      Process.whereis(DistLimiter) not in [nil, pg] and
+        Process.whereis(DistLimiter.DynamicSupervisor) not in [nil, dynamic_supervisor]
+    end)
+
+    assert DistLimiter.get_remaining(resource, rate) == 1
+  end
+
+  defp remote_call(module, function, arguments) do
+    Cluster.rpc_other_node(module, function, arguments)
+  end
+
+  defp group(resource, rate), do: {resource, rate}
+
+  defp assert_processes_stop(pids, timeout) do
+    refs = Enum.map(pids, &Process.monitor/1)
+
+    Enum.zip(pids, refs)
+    |> Enum.each(fn {pid, ref} ->
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, timeout
+    end)
+  end
+
+  defp assert_eventually(fun, attempts \\ 50)
+
+  defp assert_eventually(fun, attempts) when attempts > 0 do
+    if fun.() do
+      :ok
+    else
+      Process.sleep(10)
+      assert_eventually(fun, attempts - 1)
     end
-
-    assert {:ok, 1} == call.(first)
-    Process.sleep(@gap * 2)
-
-    assert {:ok, 0} == call.(second)
-    Process.sleep(@gap * 2)
-
-    assert DynamicSupervisor.count_children(DistLimiter.DynamicSupervisor).workers ==
-             before_children + children
-
-    {:error, :overflow} = DistLimiter.consume(resource, max, 1)
-    {:error, :overflow} = Cluster.rpc_other_node(DistLimiter, :consume, [resource, max, 1])
-
-    # Wait for first log disappear.
-    Process.sleep(@gap * 2)
-    assert 1 == DistLimiter.get_remaining(resource, max)
-
-    Process.sleep(@gap * 2)
-    assert 2 == DistLimiter.get_remaining(resource, max)
-
-    Process.sleep(@gap * 2)
-    assert 0 == :pg.get_members(DistLimiter, resource) |> Enum.count()
-
-    assert DynamicSupervisor.count_children(DistLimiter.DynamicSupervisor).workers ==
-             before_children
   end
 
-  test "local + local", %{test: resource} do
-    do_test(resource, :local, :local, 1)
-  end
-
-  test "local + remote", %{test: resource} do
-    do_test(resource, :local, :remote, 1)
-  end
-
-  test "remote + remote", %{test: resource} do
-    do_test(resource, :remote, :remote, 0)
-  end
+  defp assert_eventually(_fun, 0), do: flunk("condition did not become true")
 end

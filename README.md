@@ -10,7 +10,7 @@ Requires Elixir 1.18 or later and Erlang/OTP 25 or later.
 ## Features
 
 ### Distributed
-Built on top of Erlang/OTP's `:pg`, nodes which are interested in the same resource automatically form a process group. They record local `consume` timestamps and exchange those records with other nodes when being asked to `consume`.
+Built on top of Erlang/OTP's `:pg`, nodes which are interested in the same resource and rate automatically form a process group. Calls to `consume/3` for that group are serialized across connected nodes before the local counter is updated.
 ### Garbage collection
 Member processes automatically stop when `window` milliseconds elapsed after last `consume` on the node.
 
@@ -47,7 +47,7 @@ Add `dist_limiter` to your list of dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:dist_limiter, "~> 0.1.1"}
+    {:dist_limiter, "~> 0.2.0"}
   ]
 end
 ```

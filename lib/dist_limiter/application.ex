@@ -11,6 +11,6 @@ defmodule DistLimiter.Application do
       {DynamicSupervisor, strategy: :one_for_one, name: DistLimiter.DynamicSupervisor}
     ]
 
-    Supervisor.start_link(children, strategy: :one_for_one, name: __MODULE__)
+    Supervisor.start_link(children, strategy: :rest_for_one, name: __MODULE__)
   end
 end

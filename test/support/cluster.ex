@@ -3,8 +3,9 @@ defmodule Cluster do
   @other_name :bar
 
   def ensure_other_node_started() do
-    if other_node() == nil do
-      start_other_node()
+    case other_node() do
+      nil -> start_other_node()
+      node -> node
     end
   end
 
@@ -31,6 +32,8 @@ defmodule Cluster do
     :ok = add_code_paths(node)
     :ok = transfer_configuration(node)
     :ok = ensure_applications_started(node)
+    :ok = :global.sync()
+    :ok = :erpc.call(node, :global, :sync, [])
     node
   end
 

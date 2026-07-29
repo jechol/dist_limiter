@@ -2,56 +2,72 @@ defmodule DistLimiter.Counter do
   @moduledoc false
   @behaviour :gen_statem
 
-  @buffer_length 99
+  @scope DistLimiter
+  @call_timeout 5_000
 
   alias __MODULE__.Data
 
-  def start_link({_resource, {_window, _limit}} = setup) do
+  def start_link({_group, {_window, _limit}, _initial_count} = setup) do
     :gen_statem.start_link(__MODULE__, setup, [])
   end
 
-  def init({resource, {window, limit}}) do
-    {:ok, :counting, Data.new(resource, {window, limit}, @buffer_length)}
+  def init({group, {window, _limit}, initial_count}) do
+    :ok = :pg.join(@scope, group, self())
+
+    data =
+      window
+      |> Data.new()
+      |> Data.append({now(), initial_count})
+
+    {:ok, :counting, data}
   end
 
   def callback_mode, do: [:state_functions, :state_enter]
 
-  def get_count(pid, resource, window) do
+  def get_count(pid, window) do
     try do
-      :gen_statem.call(pid, {:get_count, resource, window}, :infinity)
+      :gen_statem.call(pid, {:get_count, window}, @call_timeout)
     catch
       :exit, {:noproc, _} ->
-        # time-of-check to time-of-use race condition happened.
+        0
+
+      :exit, {:normal, _} ->
+        0
+
+      :exit, {{:nodedown, _node}, _} ->
         0
     end
   end
 
-  def count_up(pid, resource, count) do
-    :gen_statem.cast(pid, {:count_up, resource, count})
+  def increment(pid, count) do
+    try do
+      :gen_statem.call(pid, {:increment, count}, @call_timeout)
+    catch
+      :exit, {:noproc, _} -> {:error, :not_found}
+      :exit, {:normal, _} -> {:error, :not_found}
+    end
   end
-
-  # Callback
 
   def counting(:enter, _old_state, %Data{window: window}) do
     {:keep_state_and_data, [{:state_timeout, window, :stop}]}
   end
 
   def counting(
-        :cast,
-        {:count_up, resource, count},
-        data = %Data{resource: resource}
+        {:call, from},
+        {:increment, count},
+        data
       ) do
-    {:repeat_state, data |> Data.append({now(), count})}
+    {:repeat_state, Data.append(data, {now(), count}), [{:reply, from, :ok}]}
   end
 
   def counting(
         {:call, from},
-        {:get_count, resource, window},
-        data = %Data{resource: resource}
+        {:get_count, window},
+        data
       ) do
     min_ts = now() - window
 
-    {:keep_state, data, [{:reply, from, data |> Data.count_sum(min_ts)}]}
+    {:keep_state_and_data, [{:reply, from, Data.count_sum(data, min_ts)}]}
   end
 
   def counting(:state_timeout, :stop, %Data{}) do
@@ -59,6 +75,6 @@ defmodule DistLimiter.Counter do
   end
 
   defp now() do
-    :erlang.system_time(:millisecond)
+    :erlang.monotonic_time(:millisecond)
   end
 end
