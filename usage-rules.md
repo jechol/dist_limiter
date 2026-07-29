@@ -1,12 +1,12 @@
-# DistLimiter usage rules
+# GlobalRateLimiter usage rules
 
 ## Choosing an API
 
-- Use `DistLimiter.try_consume/3` when the operation must either start immediately
-  or be rejected. It returns `{:ok, remaining}`, `{:error, :overflow}` when
-  current consumption leaves insufficient capacity, or
+- Use `GlobalRateLimiter.try_consume/3` when the operation must either start
+  immediately or be rejected. It returns `{:ok, remaining}`,
+  `{:error, :overflow}` when current consumption leaves insufficient capacity, or
   `{:error, :count_exceeds_limit}` when the requested count can never fit.
-- Use `DistLimiter.consume/4` when the caller may block until capacity is
+- Use `GlobalRateLimiter.consume/4` when the caller may block until capacity is
   available. Prefer a finite timeout in request-handling processes.
 - `consume/4` consumes capacity before returning `{:ok, remaining}`. Do not call
   `try_consume/3` again after a successful consume.
@@ -18,7 +18,7 @@
 resource = {:password_challenge, client_ip}
 rate = {60_000, 3}
 
-case DistLimiter.try_consume(resource, rate, 1) do
+case GlobalRateLimiter.try_consume(resource, rate, 1) do
   {:ok, _remaining} -> perform_operation()
   {:error, :overflow} -> reject_operation()
   {:error, :count_exceeds_limit} -> reject_invalid_count()
@@ -26,7 +26,7 @@ end
 ```
 
 ```elixir
-case DistLimiter.consume(resource, rate, 1, 5_000) do
+case GlobalRateLimiter.consume(resource, rate, 1, 5_000) do
   {:ok, _remaining} -> perform_operation()
   {:error, :timeout} -> retry_later()
   {:error, :count_exceeds_limit} -> reject_operation()
@@ -57,12 +57,12 @@ end
 
 ## Distribution and operational limits
 
-- DistLimiter starts with the application; do not manually start its `:pg`
+- GlobalRateLimiter starts with the application; do not manually start its `:pg`
   scope, supervisor, counters, or waiter.
 - Cluster-wide enforcement requires connected Erlang nodes. Consumption is
   coordinated with `:global` and discovered through `:pg`.
 - State is in memory. Node or application restarts discard that node's
   counters, and a network partition allows each partition to enforce its own
   view of the limit.
-- DistLimiter is intended for low-traffic keys. Do not use it as a
+- GlobalRateLimiter is intended for low-traffic keys. Do not use it as a
   high-throughput or durable distributed quota system.

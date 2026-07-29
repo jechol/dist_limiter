@@ -1,7 +1,7 @@
-defmodule DistLimiter.CounterTest do
+defmodule GlobalRateLimiter.CounterTest do
   use ExUnit.Case, async: false
 
-  alias DistLimiter.Counter
+  alias GlobalRateLimiter.Counter
 
   setup context do
     {:ok, resource: {context.test, make_ref()}}

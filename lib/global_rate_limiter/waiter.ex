@@ -1,4 +1,4 @@
-defmodule DistLimiter.Waiter do
+defmodule GlobalRateLimiter.Waiter do
   @moduledoc false
   use GenServer
 
@@ -66,7 +66,7 @@ defmodule DistLimiter.Waiter do
   end
 
   defp start_or_enqueue_wait(state, group, resource, rate, count, timeout, from) do
-    case DistLimiter.attempt_consume(resource, rate, count) do
+    case GlobalRateLimiter.attempt_consume(resource, rate, count) do
       {:ok, remaining} ->
         {:reply, {:ok, remaining}, state}
 
@@ -160,7 +160,7 @@ defmodule DistLimiter.Waiter do
   end
 
   defp consume_or_reschedule(state, {resource, rate} = group, queue, rest, waiter) do
-    case DistLimiter.attempt_consume(resource, rate, waiter.count) do
+    case GlobalRateLimiter.attempt_consume(resource, rate, waiter.count) do
       {:ok, remaining} ->
         GenServer.reply(waiter.from, {:ok, remaining})
 

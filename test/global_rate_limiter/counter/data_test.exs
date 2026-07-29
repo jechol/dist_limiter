@@ -1,7 +1,7 @@
-defmodule DistLimiter.Counter.DataTest do
+defmodule GlobalRateLimiter.Counter.DataTest do
   use ExUnit.Case, async: true
 
-  alias DistLimiter.Counter.Data
+  alias GlobalRateLimiter.Counter.Data
 
   test "append keeps only records inside the sliding window" do
     data =

@@ -1,4 +1,4 @@
-defmodule DistLimiter.Counter.Data do
+defmodule GlobalRateLimiter.Counter.Data do
   @moduledoc false
   alias __MODULE__
 

@@ -1,24 +1,27 @@
-defmodule DistLimiter.MixProject do
+defmodule GlobalRateLimiter.MixProject do
   use Mix.Project
+
+  @version "0.2.0"
+  @source_url "https://github.com/jechol/global_rate_limiter"
 
   def project do
     [
-      app: :dist_limiter,
-      version: "0.2.0",
+      app: :global_rate_limiter,
+      version: @version,
       elixir: "~> 1.18",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       package: package(),
-      description: "Distributed Rate Limiter",
-      source_url: "https://github.com/jechol/dist_limiter",
+      description: "Cluster-wide sliding-window rate limiter",
+      source_url: @source_url,
       docs: docs()
     ]
   end
 
   def application do
     [
-      mod: {DistLimiter.Application, []}
+      mod: {GlobalRateLimiter.Application, []}
     ]
   end
 
@@ -33,9 +36,9 @@ defmodule DistLimiter.MixProject do
 
   defp package do
     [
-      files: ~w(lib .formatter.exs mix.exs README.md LICENSE.md usage-rules.md),
+      files: ~w(lib .formatter.exs mix.exs README.md CHANGELOG.md LICENSE.md usage-rules.md),
       licenses: ["MIT"],
-      links: %{"GitHub" => "https://github.com/jechol/dist_limiter"},
+      links: %{"GitHub" => @source_url},
       maintainers: ["Jechol Lee(mr.jechol@gmail.com)"]
     ]
   end
@@ -43,11 +46,13 @@ defmodule DistLimiter.MixProject do
   defp docs() do
     [
       main: "readme",
-      name: "dist_limiter",
-      canonical: "http://hexdocs.pm/dist_limiter",
-      source_url: "https://github.com/jechol/dist_limiter",
+      name: "GlobalRateLimiter",
+      canonical: "https://hexdocs.pm/global_rate_limiter",
+      source_ref: "v#{@version}",
+      source_url: @source_url,
       extras: [
         "README.md",
+        "CHANGELOG.md",
         "usage-rules.md"
       ]
     ]

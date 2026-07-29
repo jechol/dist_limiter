@@ -1,8 +1,8 @@
-defmodule DistLimiter.Counter do
+defmodule GlobalRateLimiter.Counter do
   @moduledoc false
   @behaviour :gen_statem
 
-  @scope DistLimiter
+  @scope GlobalRateLimiter
   @call_timeout 5_000
 
   alias __MODULE__.Data

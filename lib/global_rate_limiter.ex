@@ -1,4 +1,4 @@
-defmodule DistLimiter do
+defmodule GlobalRateLimiter do
   @moduledoc """
   An in-memory sliding-window rate limiter for connected Erlang nodes.
 
@@ -22,9 +22,9 @@ defmodule DistLimiter do
 
     ```
     iex> resource = {:ip, "a.b.c.d", :password_challenge, make_ref()}
-    iex> DistLimiter.try_consume(resource, {60000, 1}, 1)
+    iex> GlobalRateLimiter.try_consume(resource, {60000, 1}, 1)
     {:ok, 0}
-    iex> DistLimiter.try_consume(resource, {60000, 1}, 1)
+    iex> GlobalRateLimiter.try_consume(resource, {60000, 1}, 1)
     {:error, :overflow}
     ```
   """
@@ -60,7 +60,7 @@ defmodule DistLimiter do
   `{:error, :count_exceeds_limit}` when `count` can never fit within the limit.
 
       iex> resource = {:job, make_ref()}
-      iex> DistLimiter.consume(resource, {60_000, 1}, 1, :infinity)
+      iex> GlobalRateLimiter.consume(resource, {60_000, 1}, 1, :infinity)
       {:ok, 0}
   """
   @spec consume(resource(), rate(), pos_integer(), wait_timeout()) ::
@@ -70,7 +70,7 @@ defmodule DistLimiter do
       when is_integer(window) and window > 0 and is_integer(limit) and limit >= 0 and
              is_integer(count) and count > 0 and
              (timeout == :infinity or (is_integer(timeout) and timeout >= 0)) do
-    DistLimiter.Waiter.wait(resource, rate, count, timeout)
+    GlobalRateLimiter.Waiter.wait(resource, rate, count, timeout)
   end
 
   def consume(_resource, rate, count, timeout) do
@@ -85,11 +85,11 @@ defmodule DistLimiter do
 
     ```
     iex> resource = {:ip, "a.b.c.d", :sign_up, make_ref()}
-    iex> DistLimiter.remaining(resource, {60000, 1})
+    iex> GlobalRateLimiter.remaining(resource, {60000, 1})
     1
-    iex> DistLimiter.try_consume(resource, {60000, 1}, 1)
+    iex> GlobalRateLimiter.try_consume(resource, {60000, 1}, 1)
     {:ok, 0}
-    iex> DistLimiter.remaining(resource, {60000, 1})
+    iex> GlobalRateLimiter.remaining(resource, {60000, 1})
     0
     ```
   """
@@ -135,7 +135,7 @@ defmodule DistLimiter do
     resource
     |> get_counters(rate)
     |> Enum.reduce({0, []}, fn counter, {total, expirations} ->
-      {count, counter_expirations} = DistLimiter.Counter.snapshot(counter, window)
+      {count, counter_expirations} = GlobalRateLimiter.Counter.snapshot(counter, window)
       {total + count, counter_expirations ++ expirations}
     end)
   end
@@ -158,7 +158,7 @@ defmodule DistLimiter do
 
     case :pg.get_local_members(@scope, group) do
       [counter | _duplicates] ->
-        case DistLimiter.Counter.increment(counter, count) do
+        case GlobalRateLimiter.Counter.increment(counter, count) do
           :ok -> :ok
           {:error, :not_found} -> increment_local_counter(resource, rate, count)
         end
@@ -166,10 +166,10 @@ defmodule DistLimiter do
       [] ->
         {:ok, _counter} =
           DynamicSupervisor.start_child(
-            DistLimiter.DynamicSupervisor,
+            GlobalRateLimiter.DynamicSupervisor,
             %{
-              id: {DistLimiter.Counter, group},
-              start: {DistLimiter.Counter, :start_link, [{group, rate, count}]},
+              id: {GlobalRateLimiter.Counter, group},
+              start: {GlobalRateLimiter.Counter, :start_link, [{group, rate, count}]},
               restart: :transient
             }
           )
