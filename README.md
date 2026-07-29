@@ -59,7 +59,9 @@ iex> DistLimiter.get_remaining(resource, rate)
 ```
 
 The number in `{:ok, remaining}` is the capacity left immediately after that
-consumption.
+consumption. If the requested count is greater than the rate's limit,
+`consume/3` returns `{:error, :count_exceeds_limit}` instead of the temporary
+`{:error, :overflow}`.
 
 ## Waiting for capacity
 

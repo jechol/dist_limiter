@@ -16,7 +16,9 @@ defmodule DistLimiter do
 
   Returns `{:ok, remaining_count}` on success.
 
-  Returns `{:error, :overflow}` when the rate limit would be exceeded.
+  Returns `{:error, :overflow}` when current consumption leaves insufficient
+  capacity, or `{:error, :count_exceeds_limit}` when `count` can never fit
+  within the limit.
 
     ```
     iex> resource = {:ip, "a.b.c.d", :password_challenge, make_ref()}
@@ -27,14 +29,15 @@ defmodule DistLimiter do
     ```
   """
   @spec consume(resource(), rate(), pos_integer()) ::
-          {:ok, non_neg_integer()} | {:error, :overflow}
+          {:ok, non_neg_integer()}
+          | {:error, :overflow | :count_exceeds_limit}
   def consume(resource, {window, limit} = rate, count)
       when is_integer(window) and window > 0 and is_integer(limit) and limit >= 0 and
              is_integer(count) and count > 0 do
     case try_consume(resource, rate, count) do
       {:ok, remaining} -> {:ok, remaining}
       {:wait, _retry_after} -> {:error, :overflow}
-      {:error, :count_exceeds_limit} -> {:error, :overflow}
+      {:error, :count_exceeds_limit} -> {:error, :count_exceeds_limit}
     end
   end
 

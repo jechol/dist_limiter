@@ -3,7 +3,9 @@
 ## Choosing an API
 
 - Use `DistLimiter.consume/3` when the operation must either start immediately
-  or be rejected. It returns `{:ok, remaining}` or `{:error, :overflow}`.
+  or be rejected. It returns `{:ok, remaining}`, `{:error, :overflow}` when
+  current consumption leaves insufficient capacity, or
+  `{:error, :count_exceeds_limit}` when the requested count can never fit.
 - Use `DistLimiter.wait/4` when the caller may block until capacity is
   available. Prefer a finite timeout in request-handling processes.
 - `wait/4` consumes capacity before returning `{:ok, remaining}`. Do not call
@@ -19,6 +21,7 @@ rate = {60_000, 3}
 case DistLimiter.consume(resource, rate, 1) do
   {:ok, _remaining} -> perform_operation()
   {:error, :overflow} -> reject_operation()
+  {:error, :count_exceeds_limit} -> reject_invalid_count()
 end
 ```
 
@@ -40,7 +43,7 @@ end
   reference, or node-local value in a resource intended to be cluster-wide.
 - The same resource with different rate tuples creates independent counters.
   Use a stable rate for each logical limiter.
-- Counts must be positive. `wait/4` returns
+- Counts must be positive. Both `consume/3` and `wait/4` return
   `{:error, :count_exceeds_limit}` when a count is greater than the rate limit.
 
 ## Waiting and process lifetime

@@ -80,8 +80,21 @@ defmodule DistLimiterTest do
 
   test "supports a zero limit", %{resource: resource} do
     assert DistLimiter.get_remaining(resource, {100, 0}) == 0
-    assert DistLimiter.consume(resource, {100, 0}, 1) == {:error, :overflow}
+
+    assert DistLimiter.consume(resource, {100, 0}, 1) ==
+             {:error, :count_exceeds_limit}
+
     assert DistLimiter.wait(resource, {100, 0}) == {:error, :count_exceeds_limit}
+  end
+
+  test "distinguishes impossible counts from temporary overflow", %{resource: resource} do
+    rate = {5_000, 2}
+
+    assert DistLimiter.consume(resource, rate, 3) ==
+             {:error, :count_exceeds_limit}
+
+    assert DistLimiter.consume(resource, rate, 2) == {:ok, 0}
+    assert DistLimiter.consume(resource, rate, 1) == {:error, :overflow}
   end
 
   test "rejects invalid rates and counts", %{resource: resource} do
