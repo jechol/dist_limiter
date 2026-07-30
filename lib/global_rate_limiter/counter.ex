@@ -2,17 +2,19 @@ defmodule GlobalRateLimiter.Counter do
   @moduledoc false
   @behaviour :gen_statem
 
+  alias GlobalRateLimiter.Limit
+
   @scope GlobalRateLimiter
   @call_timeout 5_000
 
   alias __MODULE__.Data
 
-  def start_link({_group, {_window, _limit}, _initial_count} = setup) do
+  def start_link({%Limit{}, _initial_count} = setup) do
     :gen_statem.start_link(__MODULE__, setup, [])
   end
 
-  def init({group, {window, _limit}, initial_count}) do
-    :ok = :pg.join(@scope, group, self())
+  def init({%Limit{window: window} = limit, initial_count}) do
+    :ok = :pg.join(@scope, limit, self())
 
     data =
       window

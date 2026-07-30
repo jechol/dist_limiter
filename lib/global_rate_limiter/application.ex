@@ -8,8 +8,8 @@ defmodule GlobalRateLimiter.Application do
         id: {:pg, GlobalRateLimiter},
         start: {:pg, :start_link, [GlobalRateLimiter]}
       },
-      {DynamicSupervisor, strategy: :one_for_one, name: GlobalRateLimiter.DynamicSupervisor},
-      GlobalRateLimiter.Waiter
+      {Registry, keys: :unique, name: GlobalRateLimiter.Registry},
+      {DynamicSupervisor, strategy: :one_for_one, name: GlobalRateLimiter.DynamicSupervisor}
     ]
 
     Supervisor.start_link(children, strategy: :rest_for_one, name: __MODULE__)

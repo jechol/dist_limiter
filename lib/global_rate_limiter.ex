@@ -2,18 +2,19 @@ defmodule GlobalRateLimiter do
   @moduledoc """
   An in-memory sliding-window rate limiter for connected Erlang nodes.
 
-  See `try_consume/3`, `consume/4`, and `remaining/2` for the public API.
+  Build a limit with `GlobalRateLimiter.Limit.new/2`, then see `try_consume/2`,
+  `consume/3`, and `remaining/1` for the public API.
   """
+
+  alias GlobalRateLimiter.Limit
 
   @scope __MODULE__
 
-  @type resource :: term()
-  @type rate :: {window :: pos_integer(), limit :: non_neg_integer()}
   @type retry_after :: pos_integer()
   @type wait_timeout :: non_neg_integer() | :infinity
 
   @doc """
-  Immediately tries to consume a count of resources.
+  Immediately tries to consume a count against the limit.
 
   Returns `{:ok, remaining_count}` on success.
 
@@ -25,33 +26,31 @@ defmodule GlobalRateLimiter do
   the limit.
 
     ```
-    iex> resource = {:ip, "a.b.c.d", :password_challenge, make_ref()}
-    iex> GlobalRateLimiter.try_consume(resource, {60000, 1}, 1)
+    iex> limit = GlobalRateLimiter.Limit.new({:ip, "a.b.c.d", make_ref()}, window: 60_000, limit: 1)
+    iex> GlobalRateLimiter.try_consume(limit, 1)
     {:ok, 0}
     iex> match?(
     ...>   {:error, {:rate_limited, retry_after}} when is_integer(retry_after),
-    ...>   GlobalRateLimiter.try_consume(resource, {60000, 1}, 1)
+    ...>   GlobalRateLimiter.try_consume(limit, 1)
     ...> )
     true
     ```
   """
-  @spec try_consume(resource(), rate(), pos_integer()) ::
+  @spec try_consume(Limit.t(), pos_integer()) ::
           {:ok, non_neg_integer()}
           | {:error, {:rate_limited, retry_after()} | :count_exceeds_limit}
-  def try_consume(resource, {window, limit} = rate, count)
-      when is_integer(window) and window > 0 and is_integer(limit) and limit >= 0 and
-             is_integer(count) and count > 0 do
-    case attempt_consume(resource, rate, count) do
+  def try_consume(%Limit{} = limit, count) when is_integer(count) and count > 0 do
+    case attempt_consume(limit, count) do
       {:ok, remaining} -> {:ok, remaining}
       {:wait, retry_after} -> {:error, {:rate_limited, retry_after}}
       {:error, :count_exceeds_limit} -> {:error, :count_exceeds_limit}
     end
   end
 
-  def try_consume(_resource, rate, count) do
+  def try_consume(limit, count) do
     raise ArgumentError,
-          "expected rate to be {positive_window, non_negative_limit} and count to be positive, " <>
-            "got: rate=#{inspect(rate)}, count=#{inspect(count)}"
+          "expected limit to be a GlobalRateLimiter.Limit and count to be a positive integer, " <>
+            "got: limit=#{inspect(limit)}, count=#{inspect(count)}"
   end
 
   @doc """
@@ -66,81 +65,79 @@ defmodule GlobalRateLimiter do
   Returns `{:error, :timeout}` when the timeout elapses, or
   `{:error, :count_exceeds_limit}` when `count` can never fit within the limit.
 
-      iex> resource = {:job, make_ref()}
-      iex> GlobalRateLimiter.consume(resource, {60_000, 1}, 1, :infinity)
+      iex> limit = GlobalRateLimiter.Limit.new({:job, make_ref()}, window: 60_000, limit: 1)
+      iex> GlobalRateLimiter.consume(limit, 1, :infinity)
       {:ok, 0}
   """
-  @spec consume(resource(), rate(), pos_integer(), wait_timeout()) ::
+  @spec consume(Limit.t(), pos_integer(), wait_timeout()) ::
           {:ok, non_neg_integer()}
           | {:error, :timeout | :count_exceeds_limit}
-  def consume(resource, {window, limit} = rate, count, timeout)
-      when is_integer(window) and window > 0 and is_integer(limit) and limit >= 0 and
-             is_integer(count) and count > 0 and
+  def consume(%Limit{} = limit, count, timeout)
+      when is_integer(count) and count > 0 and
              (timeout == :infinity or (is_integer(timeout) and timeout >= 0)) do
-    GlobalRateLimiter.Waiter.wait(resource, rate, count, timeout)
+    GlobalRateLimiter.Waiter.wait(limit, count, timeout)
   end
 
-  def consume(_resource, rate, count, timeout) do
+  def consume(limit, count, timeout) do
     raise ArgumentError,
-          "expected rate to be {positive_window, non_negative_limit}, count to be positive, " <>
+          "expected limit to be a GlobalRateLimiter.Limit, count to be a positive integer, " <>
             "and timeout to be a non-negative integer or :infinity, " <>
-            "got: rate=#{inspect(rate)}, count=#{inspect(count)}, timeout=#{inspect(timeout)}"
+            "got: limit=#{inspect(limit)}, count=#{inspect(count)}, timeout=#{inspect(timeout)}"
   end
 
   @doc """
-  Gets the remaining count for the given resource and rate.
+  Gets the remaining count for the given limit.
 
     ```
-    iex> resource = {:ip, "a.b.c.d", :sign_up, make_ref()}
-    iex> GlobalRateLimiter.remaining(resource, {60000, 1})
+    iex> limit = GlobalRateLimiter.Limit.new({:ip, "a.b.c.d", make_ref()}, window: 60_000, limit: 1)
+    iex> GlobalRateLimiter.remaining(limit)
     1
-    iex> GlobalRateLimiter.try_consume(resource, {60000, 1}, 1)
+    iex> GlobalRateLimiter.try_consume(limit, 1)
     {:ok, 0}
-    iex> GlobalRateLimiter.remaining(resource, {60000, 1})
+    iex> GlobalRateLimiter.remaining(limit)
     0
     ```
   """
-  @spec remaining(resource(), rate()) :: non_neg_integer()
-  def remaining(resource, {window, limit} = rate)
-      when is_integer(window) and window > 0 and is_integer(limit) and limit >= 0 do
-    with_resource_lock(resource, rate, fn ->
-      {consumed, _expirations} = get_snapshot(resource, rate)
-      max(limit - consumed, 0)
+  @spec remaining(Limit.t()) :: non_neg_integer()
+  def remaining(%Limit{limit: max_count} = limit) do
+    with_limit_lock(limit, fn ->
+      {consumed, _expirations} = get_snapshot(limit)
+      max(max_count - consumed, 0)
     end)
   end
 
-  def remaining(_resource, rate) do
+  def remaining(limit) do
     raise ArgumentError,
-          "expected rate to be {positive_window, non_negative_limit}, got: #{inspect(rate)}"
+          "expected limit to be a GlobalRateLimiter.Limit, got: #{inspect(limit)}"
   end
 
   @doc false
-  def attempt_consume(_resource, {_window, limit}, count) when count > limit do
+  def attempt_consume(%Limit{limit: max_count}, count) when count > max_count do
     {:error, :count_exceeds_limit}
   end
 
-  def attempt_consume(resource, {_window, limit} = rate, count) do
-    with_resource_lock(resource, rate, fn ->
-      {consumed, expirations} = get_snapshot(resource, rate)
+  def attempt_consume(%Limit{limit: max_count} = limit, count) do
+    with_limit_lock(limit, fn ->
+      {consumed, expirations} = get_snapshot(limit)
 
-      if consumed + count <= limit do
-        :ok = increment_local_counter(resource, rate, count)
-        {:ok, limit - consumed - count}
+      if consumed + count <= max_count do
+        :ok = increment_local_counter(limit, count)
+        {:ok, max_count - consumed - count}
       else
-        needed = consumed + count - limit
+        needed = consumed + count - max_count
         {:wait, retry_after(expirations, needed)}
       end
     end)
   end
 
-  defp with_resource_lock(resource, rate, fun) do
-    lock_id = {{@scope, group(resource, rate)}, self()}
+  defp with_limit_lock(limit, fun) do
+    lock_id = {{@scope, limit}, self()}
     :global.trans(lock_id, fun)
   end
 
-  defp get_snapshot(resource, {window, _limit} = rate) do
-    resource
-    |> get_counters(rate)
+  defp get_snapshot(%Limit{window: window} = limit) do
+    @scope
+    |> :pg.get_members(limit)
     |> Enum.reduce({0, []}, fn counter, {total, expirations} ->
       {count, counter_expirations} = GlobalRateLimiter.Counter.snapshot(counter, window)
       {total + count, counter_expirations ++ expirations}
@@ -160,14 +157,12 @@ defmodule GlobalRateLimiter do
   defp retry_after([{_expires_in, count} | expirations], needed, expired),
     do: retry_after(expirations, needed, expired + count)
 
-  defp increment_local_counter(resource, rate, count) do
-    group = group(resource, rate)
-
-    case :pg.get_local_members(@scope, group) do
+  defp increment_local_counter(limit, count) do
+    case :pg.get_local_members(@scope, limit) do
       [counter | _duplicates] ->
         case GlobalRateLimiter.Counter.increment(counter, count) do
           :ok -> :ok
-          {:error, :not_found} -> increment_local_counter(resource, rate, count)
+          {:error, :not_found} -> increment_local_counter(limit, count)
         end
 
       [] ->
@@ -175,8 +170,8 @@ defmodule GlobalRateLimiter do
           DynamicSupervisor.start_child(
             GlobalRateLimiter.DynamicSupervisor,
             %{
-              id: {GlobalRateLimiter.Counter, group},
-              start: {GlobalRateLimiter.Counter, :start_link, [{group, rate, count}]},
+              id: {GlobalRateLimiter.Counter, limit},
+              start: {GlobalRateLimiter.Counter, :start_link, [{limit, count}]},
               restart: :transient
             }
           )
@@ -184,10 +179,4 @@ defmodule GlobalRateLimiter do
         :ok
     end
   end
-
-  defp get_counters(resource, rate) do
-    :pg.get_members(@scope, group(resource, rate))
-  end
-
-  defp group(resource, rate), do: {resource, rate}
 end

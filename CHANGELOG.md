@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 - 2026-07-29
+## 0.2.0 - 2026-07-30
 
 `global_rate_limiter` continues the library previously published as
 `dist_limiter`. It intentionally does not provide compatibility modules for the
@@ -11,8 +11,12 @@ old package or namespace.
 - Replace `uni_pg` and `gen_state_machine` with the OTP-provided `:pg` and
   `:gen_statem`.
 - Make distributed consumption atomic across connected nodes.
-- Add monitored waiting with local FIFO ordering and caller-owned timeouts.
-- Expose `try_consume/3`, `consume/4`, and `remaining/2` as the public API.
+- Introduce `GlobalRateLimiter.Limit` and expose `try_consume/2`, `consume/3`,
+  and `remaining/1` operating on limit values built with
+  `GlobalRateLimiter.Limit.new/2`.
+- Add monitored waiting with local FIFO ordering and caller-owned timeouts,
+  handled by one waiter process per limit per node that stops when its queue
+  empties.
 - Return millisecond retry hints with `:rate_limited` rejections.
 - Distinguish permanently impossible counts from temporary rate-limit
   exhaustion.

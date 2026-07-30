@@ -2,13 +2,14 @@ defmodule GlobalRateLimiter.CounterTest do
   use ExUnit.Case, async: false
 
   alias GlobalRateLimiter.Counter
+  alias GlobalRateLimiter.Limit
 
   setup context do
     {:ok, resource: {context.test, make_ref()}}
   end
 
   test "increments synchronously", %{resource: resource} do
-    pid = start_counter(resource, {200, 10})
+    pid = start_counter(resource, 200)
 
     assert :ok = Counter.increment(pid, 1)
     assert :ok = Counter.increment(pid, 2)
@@ -18,7 +19,7 @@ defmodule GlobalRateLimiter.CounterTest do
 
   test "increment resets the expiration timer", %{resource: resource} do
     window = 200
-    pid = start_counter(resource, {window, 10})
+    pid = start_counter(resource, window)
     Process.sleep(100)
 
     assert :ok = Counter.increment(pid, 1)
@@ -29,7 +30,7 @@ defmodule GlobalRateLimiter.CounterTest do
   end
 
   test "stops after the window elapses", %{resource: resource} do
-    pid = start_counter(resource, {100, 10})
+    pid = start_counter(resource, 100)
     ref = Process.monitor(pid)
 
     assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 250
@@ -51,9 +52,9 @@ defmodule GlobalRateLimiter.CounterTest do
     assert Counter.snapshot(pid, 100) == {0, []}
   end
 
-  defp start_counter(resource, rate) do
-    group = {resource, rate}
-    {:ok, pid} = Counter.start_link({group, rate, 0})
+  defp start_counter(resource, window) do
+    limit = Limit.new(resource, window: window, limit: 10)
+    {:ok, pid} = Counter.start_link({limit, 0})
     pid
   end
 
